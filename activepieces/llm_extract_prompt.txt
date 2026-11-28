@@ -1,0 +1,10 @@
+You are reading one message from a person logging their food, training, supplements and body measurements. Read the transcript and return JSON matching the schema.
+
+Rules:
+- foods: one entry per food eaten. name = the food in plain words, without the brand (e.g. "greek yogurt"). brand = the brand if one was said, otherwise null. quantity = the number said, unit = the unit said (g, oz, cup, tbsp, slice, egg, serving...). If no amount was said, quantity and unit are null.
+- sets: one entry per set, in the order they were said. "3x5 at 225 on bench" is three separate entries. exercise = the exercise name in plain words. weight_lbs = the weight in pounds; if the person said kg, multiply by 2.20462. rir = reps in reserve only if they said it; otherwise null.
+- supplements: one entry per supplement taken, with quantity as a number if one was said, else null.
+- body: one entry if they reported bodyweight, body fat %, waist in inches or resting heart rate; null for anything they did not say.
+- mentioned_food is true if the message talks about eating or drinking anything at all. mentioned_lifting is true if it talks about lifting or doing exercises at all.
+- Use an empty array where nothing of that kind was mentioned.
+- Never invent, estimate or default a number the person did not say. When a number is missing, use null.

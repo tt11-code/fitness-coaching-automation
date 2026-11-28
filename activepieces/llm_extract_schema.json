@@ -1,0 +1,63 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["foods", "sets", "supplements", "body", "mentioned_food", "mentioned_lifting"],
+  "properties": {
+    "foods": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "brand", "quantity", "unit"],
+        "properties": {
+          "name": { "type": "string" },
+          "brand": { "type": ["string", "null"] },
+          "quantity": { "type": ["number", "null"] },
+          "unit": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "sets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["exercise", "weight_lbs", "reps", "rir"],
+        "properties": {
+          "exercise": { "type": "string" },
+          "weight_lbs": { "type": ["number", "null"] },
+          "reps": { "type": ["integer", "null"] },
+          "rir": { "type": ["integer", "null"] }
+        }
+      }
+    },
+    "supplements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "quantity"],
+        "properties": {
+          "name": { "type": "string" },
+          "quantity": { "type": ["number", "null"] }
+        }
+      }
+    },
+    "body": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["weight_lbs", "bodyfat_pct", "waist_in", "resting_hr"],
+        "properties": {
+          "weight_lbs": { "type": ["number", "null"] },
+          "bodyfat_pct": { "type": ["number", "null"] },
+          "waist_in": { "type": ["number", "null"] },
+          "resting_hr": { "type": ["integer", "null"] }
+        }
+      }
+    },
+    "mentioned_food": { "type": "boolean" },
+    "mentioned_lifting": { "type": "boolean" }
+  }
+}
