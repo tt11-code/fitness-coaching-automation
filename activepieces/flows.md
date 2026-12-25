@@ -1,98 +1,96 @@
 # Activepieces flows
 
-Both flows live in Activepieces Cloud and are saved as drafts (never published, so inactive).
-This file is the reference for rebuilding them; the step code and LLM config sit next to it.
+Six flows in Activepieces Cloud. This file is the reference for rebuilding them; step code, prompts
+and JSON Schemas sit next to it. All logic and arithmetic lives in Postgres functions (`sql/`), so
+the flows only move data.
 
-Connections each flow needs: **Telegram Bot** (bot token), **Postgres** (the Supabase database),
-and for Ingest an **OpenAI** key for Whisper.
+Connections: **Telegram Bot**, **Postgres** (the Supabase database), **Groq** (Ingest only).
+AI steps use Activepieces credits. All Telegram messages are sent as Plain Text (`format: None`).
+"Routine" below means Postgres · Call Routine; `rows[0]` is short for `{{step['output'].rows[0]}}`.
 
----
+Switch on in this order: Parse, Sweep, Ingest, then the coaches. "Run Gym - Parse" only works while Parse is on.
+
+## One-time setup: the owner
+
+The bot ignores every chat except one. Until this row exists it ignores everybody:
+```sql
+INSERT INTO gym_state (key, value) VALUES ('owner_chat_id', '<your Telegram chat id>')
+ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now();
+```
 
 ## Gym - Ingest
 
-Telegram message → one `messages` row (`pending`, or `needs_review` if transcription fails) → reply.
-No parsing.
-
 ```
-trigger  Telegram - New Message           Telegram Bot · New Update · Update Types: Message
-step_1   Router: Is it an audio attachment?
-│        Branch "Audio": {{trigger['output'].message.voice.mime_type}} starts with "audio/"
-│                     OR {{trigger['output'].message.audio.mime_type}} starts with "audio/"
-├─ Audio
-│  step_2  Pick audio file id               Code: code/ingest_pick_audio_file_id.js
-│  step_3  Download voice note              Telegram Get File · file_id={{step_2['output'].file_id}} · download=on
-│  │                                        continue on failure, retry on
-│  ├─ ok → step_4  Transcribe voice note    OpenAI Transcribe Audio · audio={{step_3['output'].file_content_base64}}
-│  │       │                                continue on failure, retry on
-│  │       ├─ ok   → step_5  Run Query (A)  args [chat.id, {{step_4['output'].text}}]
-│  │       │         step_6  Reply "Got it - logging now."
-│  │       └─ fail → step_7  Run Query (B)  args [chat.id]
-│  │                 step_10 Reply "Got it - but I couldn't transcribe that voice note, so I've saved it for review instead of logging it."
-│  └─ fail → step_8  Run Query (B)          args [chat.id]
-│            step_11 Reply (same as step_10)
-└─ Otherwise (text, photos, documents, everything else)
-   step_9   Run Query (C)                   args [chat.id, {{trigger['output'].message.text}}]
-   step_12  Reply "Got it - logging now."
+trigger  Telegram New Update · Message
+step_13  Is this the owner?                Routine public.gym_is_owner [message.chat.id]
+step_1   Router: owner only
+├─ Owner sent audio     is_owner AND (voice.mime_type OR audio.mime_type starts with "audio/")
+│  step_2  Pick audio file id              code/ingest_pick_audio_file_id.js
+│  step_3  Download voice note             Telegram Get File, download on · continue on failure
+│  ├─ ok → step_4  Make audio file         code/ingest_make_audio_file.js
+│  │       step_6  Transcribe              Groq whisper-large-v3-turbo, en · continue on failure
+│  │       ├─ ok   → step_7 Routine public.gym_receive [chat.id, "voice", step_6.text]
+│  │       │         step_9 Reply rows[0].out_reply · step_10 Call Flow: Gym - Parse
+│  │       └─ fail → step_12 Routine public.gym_receive [chat.id, "voice", "", "true"] · step_14 Reply
+│  └─ fail → step_8 same as step_12 · step_11 Reply
+├─ Owner sent anything else     is_owner
+│  step_5  Routine public.gym_receive [chat.id, "text", message.text]
+│  step_15 Reply rows[0].out_reply · step_16 Call Flow: Gym - Parse
+└─ Otherwise (a stranger): nothing
 ```
 
-All replies: Telegram Send Message · chat_id = `{{trigger['output'].message.chat.id}}` · format Plain Text.
-
-```sql
--- (A) voice, transcribed
-INSERT INTO messages (source, chat_id, kind, raw_text, transcript, status, received_at)
-VALUES ('telegram', $1::bigint, 'voice', NULL, NULLIF($2, ''), 'pending', now()) RETURNING id;
-
--- (B) voice, transcription or download failed
-INSERT INTO messages (source, chat_id, kind, raw_text, transcript, status, received_at)
-VALUES ('telegram', $1::bigint, 'voice', NULL, NULL, 'needs_review', now()) RETURNING id;
-
--- (C) everything else
-INSERT INTO messages (source, chat_id, kind, raw_text, transcript, status, received_at)
-VALUES ('telegram', $1::bigint, 'text', NULLIF($2, ''), NULLIF($2, ''), 'pending', now()) RETURNING id;
-```
-
-Notes
-- Activepieces' Telegram trigger has no "download files" switch; the file is fetched in step_3, only on the audio branch.
-- Telegram allows one webhook per bot token, so this must be the only flow listening to the bot.
-- If Postgres itself is down, the insert retries and then the run fails (visible in run history).
-
----
+`gym_receive` stores the message, or handles "undo". Telegram allows one webhook per bot token, so
+this must be the only flow listening to the bot.
 
 ## Gym - Parse
 
-Every 15 minutes: claim pending messages, extract with an LLM, write all child rows in one
-database transaction, reply with what was logged and e1rm vs the previous 7 days.
-
 ```
-trigger  Schedule: every 15 minutes
-step_1   Claim up to 10 pending messages     Postgres Call Routine · public.gym_claim_pending · args []
-step_2   Loop: for each claimed message      items = {{step_1['output'].rows}}
-│ step_3   LLM extract                       AI · Extract Structured Data · advanced mode
-│ │                                          model {"provider":"activepieces","model":"anthropic/claude-sonnet-5.5"}
-│ │                                          text = {{step_2['output'].item.transcript}}
-│ │                                          prompt = llm_extract_prompt.txt · schema = llm_extract_schema.json
-│ │                                          max tokens 2000 · continue on failure, retry on
-│ ├─ ok
-│ │  step_4  Save LLM output, list missing foods   Call Routine public.gym_missing_foods
-│ │                                                args [{{step_2['output'].item.id}}, {{step_3['output']}}]
-│ │  step_6  USDA lookup (max 10)                  Code: code/parse_usda_lookup.js
-│ │                                                missing = {{step_4['output'].rows[0].missing_foods}}
-│ │                                                fdc_api_key = <your key>
-│ │  step_7  Write all rows + set status           Call Routine public.gym_apply_parse
-│ │  │                                             args [item.id, {{step_6['output'].new_foods}}, {{step_6['output'].lookup}}]
-│ │  │                                             continue on failure
-│ │  ├─ ok   → step_8  Telegram Send Message  chat_id={{step_7['output'].rows[0].out_chat_id}}
-│ │  │                                       message={{step_7['output'].rows[0].out_reply}}
-│ │  └─ fail → step_9  Call Routine public.gym_mark_review [item.id, "Database write failed: {{step_7['error'].message}}"]
-│ │            step_11 Telegram "I read that message but couldn't save it, so nothing was logged. It's flagged for review."
-│ └─ fail
-│    step_5  Call Routine public.gym_mark_review [item.id, "LLM extraction failed: {{step_3['error'].message}}"]
-│    step_10 Telegram "I couldn't read that message, so nothing was logged. It's flagged for review."
+trigger  Callable Flow (called by Ingest and Sweep)
+step_1   Routine public.gym_claim_pending []
+step_2   Loop over step_1 rows
+│ step_3   LLM extract                     AI Extract Structured Data, advanced · anthropic/claude-haiku-4.5
+│ │                                        llm_extract_prompt.txt + llm_extract_schema.json · continue on failure
+│ ├─ ok   step_4  Routine public.gym_missing_foods [item.id, step_3 output]
+│ │       step_6  USDA lookup              code/parse_usda_lookup.js · fdc_api_key = <your key>
+│ │       step_7  Routine public.gym_apply_parse [item.id, step_6.new_foods, step_6.lookup] · continue on failure
+│ │       ├─ ok   → step_8 Telegram rows[0].out_reply
+│ │       └─ fail → step_9 Routine public.gym_mark_review · step_11 Telegram "couldn't save it"
+│ └─ fail step_5  Routine public.gym_mark_review · step_10 Telegram "couldn't read that message"
 ```
 
-Telegram steps are set to continue on failure so one bad chat_id can't stop the loop.
+## Gym - Sweep
 
-Recovery if a run dies before any failure branch fires:
+Every hour: Routine `public.gym_sweep []` (requeues messages stuck for 30 minutes, gives up after 3
+tries) → if `out_pending > 0`, Call Flow: Gym - Parse. It also keeps a free Supabase project awake.
+
+## Gym - Nutrition coach / Gym - Training coach
+
+Daily 21:00 / cron `15 21 * * *`, America/Toronto: Routine `public.gym_nutrition_message []` /
+`public.gym_training_message []` → loop over its 0 or 1 rows → Telegram `out_message`.
+
+## Gym - Head coach
+
+```
+trigger  Sundays 18:00 America/Toronto
+step_1   Routine public.gym_head_prepare []
+step_2   Router
+├─ out_message exists → step_3 Telegram (not enough data yet; said once)
+├─ out_data exists
+│  step_4  AI Extract Structured Data · anthropic/claude-sonnet-5.5 · text = out_data
+│          llm_head_prompt.txt + llm_head_schema.json
+│  step_5  Routine public.gym_head_compose [step_4 output]
+│  step_6  Telegram out_message · step_7 Telegram out_sql (silent)
+│  step_8  If out_proposal_id exists:
+│          step_9  Telegram Request Approval Message, out_approval (waits for the button)
+│          step_10 Routine public.gym_head_decide [out_proposal_id, step_9.approved] · step_11 Telegram out_message
+└─ Otherwise: nothing
+```
+
+## Dry runs
+
+These show what a coach would say without marking anything as sent:
 ```sql
-UPDATE messages SET status = 'pending' WHERE status = 'parsing';
+SELECT * FROM gym_nutrition_message(true);
+SELECT * FROM gym_training_message(true);
+SELECT * FROM gym_head_prepare(true);
 ```
