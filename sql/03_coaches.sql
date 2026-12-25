@@ -359,7 +359,7 @@ END $$;
 
 CREATE OR REPLACE FUNCTION gym_plan_text(j jsonb)
 RETURNS text LANGUAGE sql IMMUTABLE AS $$
-  SELECT CASE WHEN j IS NULL THEN '(not in plan)' WHEN NOT (j->>'active')::boolean THEN '(off)'
+  SELECT CASE WHEN coalesce(j, 'null') = 'null' THEN '(not in plan)' WHEN NOT (j->>'active')::boolean THEN '(off)'
               ELSE concat_ws(', ', j->>'item_type' || ' "' || (j->>'label') || '"', j->>'target_ref',
                              nullif(concat_ws(' ', j->>'target_value', j->>'target_unit'), ''), left(j->>'time_local', 5)) END;
 $$;

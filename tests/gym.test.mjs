@@ -247,6 +247,7 @@ test('head coach: limits, approval, rejection, weekly cap', async () => {
   c = await go([act({ plan_id: 2, target_value: 2550 }), act({ item_type: 'meal', label: 'shake', target_ref: 'whey', target_value: 50, target_unit: 'g', time_local: '08:00' }),
                 act({ item_type: 'meal', label: 'steak', target_ref: 'unicorn' })]);
   assert.match(c.out_approval, /2400 kcal\n   After: goal "calories", 2550 kcal/); assert.match(c.out_approval, /Left out: "unicorn"/);
+  assert.match(c.out_approval, /Before: \(not in plan\)\n   After: meal "shake"/);
   assert.equal(await goal(), 2400);
   assert.match(await decide(c.out_proposal_id, false), /stays as it is/); assert.equal(await goal(), 2400);
   assert.match(await decide(c.out_proposal_id, true), /already dealt with/); assert.equal(await goal(), 2400);
