@@ -8,9 +8,10 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "brand", "quantity", "unit"],
+        "required": ["name", "brand", "quantity", "unit", "usda_query"],
         "properties": {
           "name": { "type": "string" },
+          "usda_query": { "type": "string" },
           "brand": { "type": ["string", "null"] },
           "quantity": { "type": ["number", "null"] },
           "unit": { "type": ["string", "null"] }

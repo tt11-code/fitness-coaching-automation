@@ -114,6 +114,22 @@ CREATE TABLE IF NOT EXISTS daily_plan (
   active       boolean NOT NULL DEFAULT true
 );
 
+-- Small key/value store: 'owner_chat_id' (the only chat the bot listens to) and the coaches' "already said" flags.
+CREATE TABLE IF NOT EXISTS gym_state (
+  key        text PRIMARY KEY,
+  value      text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Head-coach plan changes: nothing here touches daily_plan until it is approved.
+CREATE TABLE IF NOT EXISTS plan_proposals (
+  id         bigserial PRIMARY KEY,
+  changes    jsonb NOT NULL,
+  status     text NOT NULL DEFAULT 'proposed',   -- proposed | applied | rejected | expired
+  created_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz
+);
+
 -- Supabase exposes public tables over its API; RLS with no policies keeps them
 -- private to the service role / direct connections.
 ALTER TABLE messages       ENABLE ROW LEVEL SECURITY;
@@ -126,6 +142,8 @@ ALTER TABLE supplements    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE supplement_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE body_metrics   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE daily_plan     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gym_state      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE plan_proposals ENABLE ROW LEVEL SECURITY;
 
 -- 3. Goals (idempotent)
 INSERT INTO daily_plan (item_type, label, target_value, target_unit)
@@ -137,7 +155,7 @@ SELECT 'goal', 'calories', 2400, 'kcal'
 WHERE NOT EXISTS (SELECT 1 FROM daily_plan WHERE item_type='goal' AND label='calories');
 
 -- 4. Adherence view: last 30 days including today, in the user's timezone.
---    item_type 'food'       -> food_log joined to foods.name = target_ref
+--    item_type 'meal' / 'food' -> food_log joined to foods.name = target_ref
 --    item_type 'supplement' -> supplement_log joined to supplements.name = target_ref
 --    item_type 'workout' / 'exercise' -> a workouts row that day; if target_ref is set,
 --                              it must contain a set whose exercises.pattern = target_ref
@@ -156,7 +174,7 @@ scored AS (
   SELECT dy.day,
          p.id AS plan_id,
          CASE
-           WHEN p.item_type = 'food' THEN EXISTS (
+           WHEN p.item_type IN ('meal', 'food') THEN EXISTS (
              SELECT 1 FROM food_log fl JOIN foods f ON f.id = fl.food_id
              WHERE f.name = p.target_ref
                AND (fl.consumed_at AT TIME ZONE 'America/Toronto')::date = dy.day)

@@ -30,4 +30,4 @@ definition at the end.
 
 ## Conventions for anything that writes data later
 - Lower-case every foods.name, supplements.name, exercises.name and daily_plan.target_ref.
-- daily_plan item_type values the view understands: 'food', 'supplement', 'workout'/'exercise', and 'goal'.
+- daily_plan item_type values the view understands: 'meal' (or 'food'), 'supplement', 'workout'/'exercise', and 'goal'.
